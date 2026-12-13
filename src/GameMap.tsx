@@ -7,7 +7,7 @@ import './GameMap.css'
 export type MapStation={id:string;name:string;lat:number;lon:number;borough:string;services:string[]}
 export type MapClue={seq:number;type:string;family?:string;referenceStation?:string;answer?:string;yes?:boolean;radiusMeters?:number;direction?:string;route?:string}
 export type ManualArea={coordinates:number[][];stationIds:string[];by?:string|null;byId?:string|null;legacy?:boolean}
-type Props={stations:MapStation[];remaining:string[];excluded:string[];target?:string;selectedStation?:string;revealTarget:boolean;clues:MapClue[];areas:ManualArea[];drawing:boolean;vertices:LatLngTuple[];onMapPoint:(point:LatLngTuple)=>void;onStationClick:(id:string)=>void;fitSignal:number}
+type Props={stationPins?:boolean;stations:MapStation[];remaining:string[];excluded:string[];target?:string;selectedStation?:string;revealTarget:boolean;clues:MapClue[];areas:ManualArea[];drawing:boolean;vertices:LatLngTuple[];onMapPoint:(point:LatLngTuple)=>void;onStationClick:(id:string)=>void;fitSignal:number}
 
 function MapClickCapture({enabled,onPoint}:{enabled:boolean;onPoint:(p:LatLngTuple)=>void}){
  const map=useMapEvents({click:(event:LeafletMouseEvent)=>{if(enabled)onPoint([event.latlng.lat,event.latlng.lng])}})
@@ -75,7 +75,7 @@ export default function GameMap(props:Props){
    {stations.map(station=>{
     const can=eligible.has(station.id)&&!softExcluded.has(station.id),revealed=revealTarget&&target===station.id,manuallyOut=softExcluded.has(station.id),selected=selectedStation===station.id
     return <Fragment key={station.id}>
-     {can&&<Circle center={[station.lat,station.lon]} radius={500} pathOptions={{color:selected?'#62c8eb':'#c4f36b',weight:selected?2:.65,opacity:selected ? .9 : .42,fillColor:'#c4f36b',fillOpacity:.018}} interactive={false}/>}
+     {can&&!props.stationPins&&<Circle center={[station.lat,station.lon]} radius={500} pathOptions={{color:selected?'#62c8eb':'#c4f36b',weight:selected?2:.65,opacity:selected ? .9 : .42,fillColor:'#c4f36b',fillOpacity:.018}} interactive={false}/>}
      <CircleMarker center={[station.lat,station.lon]} radius={revealed?8:selected?6:manuallyOut?5:can?4:2.8} bubblingMouseEvents={false} pathOptions={{color:revealed||selected?'#fff':manuallyOut?'#d58df2':can?'#d5f69e':'#79848a',weight:revealed||selected?3:1,fillColor:revealed?'#ffb86b':selected?'#62c8eb':manuallyOut?'#9f69b7':can?'#c4f36b':'#6f7a80',fillOpacity:(can||revealed||manuallyOut||selected)?0.95:0.35}} eventHandlers={{click:()=>{if(!drawing)onStationClick(station.id)}}}>
       <Tooltip direction="top">{station.name} · {station.services.join(' ')}</Tooltip>
      </CircleMarker>

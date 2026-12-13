@@ -120,3 +120,36 @@ test('two players finish the Lower Manhattan rehearsal through private clue choi
     await hiderContext.close()
   }
 })
+
+test('citywide seeker completes a photo curse and can ask again', async ({ browser }) => {
+  const seeker = await browser.newPage()
+  const hider = await browser.newPage()
+  try {
+    await seeker.goto('/')
+    await seeker.getByRole('button', { name: 'CREATE CITYWIDE HUNT' }).click()
+    await hider.goto(await seeker.getByLabel('Room invite URL').inputValue())
+    await seeker.getByRole('button', { name: 'Start citywide hunt' }).click()
+    await hider.getByLabel('Hiding station', { exact: true }).selectOption('333')
+    await hider.getByRole('button', { name: 'LOCK HIDING STATION' }).click()
+    await seeker.getByRole('button', { name: /Transit Which train line/ }).click()
+    await seeker.getByLabel('MTA SERVICE').selectOption('2')
+    const ask = seeker.getByRole('button', { name: /ASK TRANSIT QUESTION/ })
+    for (let count = 1; count <= 3; count++) {
+      await ask.click()
+      await expect(seeker.getByText(new RegExp(`^${count} answered`))).toBeVisible()
+    }
+    await hider.getByRole('button', { name: /Restaurant painting/ }).click()
+    const upload = seeker.getByLabel('Upload photo')
+    await expect(upload).toBeVisible()
+    await expect(ask).toBeDisabled()
+    const photo = await seeker.getByRole('heading', { name: 'Citywide hunt' }).screenshot()
+    await upload.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: photo })
+    await expect(upload).toHaveCount(0)
+    await expect(ask).toBeEnabled()
+    await expect(seeker.getByRole('button', { name: /nearby places with String/ })).toHaveCount(0)
+    await expect(hider.getByRole('button', { name: /Find nearby places with String/ })).toBeVisible()
+  } finally {
+    await seeker.close()
+    await hider.close()
+  }
+})

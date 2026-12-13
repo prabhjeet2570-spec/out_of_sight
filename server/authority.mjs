@@ -1,3 +1,5 @@
+import { CITY_CARDS } from '../shared/city-hunt.mjs'
+import { exploreCityStation } from './string-explore.mjs'
 import { BILT_BOARD, BILT_MEETUPS, BILT_START, BILT_ROUND_MS, pairHash, routeClueOptions as biltClueOptions, publishRouteClue as publishBiltClue } from './bilt-route.mjs'
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
@@ -66,6 +68,7 @@ for(const [roomCode,room] of Object.entries(rooms)){
   room.activeHiderId=room.activeHiderId||room.players.find(player=>player.role==='hider')?.id
   room.schedule=room.schedule||null
   room.mode=room.mode||'virtual'
+  if(room.city)delete room.city.lastPhoto
 }
 rooms._meta={sessions}
 const json=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*'});res.end(JSON.stringify(obj))}
@@ -91,19 +94,19 @@ const sessionFor=(req,name)=>{
  return newSession(name)
 }
 function finalizeRound(room,outcome,score,now=clock(),reason=null){
- if(room.bilt){room.sessionComplete=true;room.deadline=null}
+ if(room.bilt||room.city){room.sessionComplete=true;room.deadline=null}
  room.phase=outcome==='void'?'void':'complete'
  room.result=outcome;room.score=score;room.voidReason=reason
  room.captureCode=null;room.captureRequest=null
   const hiderId=room.activeHiderId||room.players.find(player=>player.role==='hider')?.id
   const result={round:(room.roundIndex||0)+1,hiderId,target:room.target,outcome,score,voidReason:reason,completedAt:new Date(now).toISOString(),clues:(room.clues||[]).map(clue=>({...clue}))}
-  result.guessesUsed=3-room.guesses
+  result.guessesUsed=room.city?Object.values(room.guessesByPlayer||{}).reduce((count,used)=>count+used,0):3-room.guesses
   result.guessesByPlayer={...room.guessesByPlayer}
  room.lastResult=result;room.roundHistory=room.roundHistory||[];room.roundHistory.push(result)
  if(outcome!=='void'){
   room.scores=room.scores||{};room.scores[hiderId]=room.scores[hiderId]||[];room.scores[hiderId].push(score)
   room.roundsCompleted=(room.roundsCompleted||0)+1
-   room.sessionComplete=!!room.bilt||room.roundsCompleted>=(room.plannedTurns||(room.roster||room.players).length)
+   room.sessionComplete=!!room.bilt||!!room.city||room.roundsCompleted>=(room.plannedTurns||(room.roster||room.players).length)
  }
 }
 const resetForNextRound=(room,now)=>{
@@ -113,7 +116,7 @@ const resetForNextRound=(room,now)=>{
  room.activeHiderId=hiderId
  for(const player of room.players)player.role=player.id===hiderId?'hider':'seeker'
   const schedule=scheduleForRoom(room,legacySchedule)
-   room.phase='hiding';room.target=null;room.deadline=room.mode==='route'?null:now+schedule.headStartMs;room.seekingStartedAt=null
+   room.phase='hiding';room.target=null;room.deadline=room.city||room.mode==='route'?null:now+schedule.headStartMs;room.seekingStartedAt=null
   room.remaining=room.mode==='route'?[...ROUTE_CANDIDATE_IDS]:stations.map(station=>station.id);room.manualExclusions=[];room.legacyExcluded=[]
   room.guesses=3;room.guessesByPlayer={};room.lockUntil=0;room.radarBlockedUntil=0;room.checkins={};room.answer=null
    room.hand=[];room.lastQuestionAt=0;room.questionCount=0;room.clues=[];room.captureCode=null;room.routeClueOptions=null;room.routeSeekerCheckedIn=false;room.routeRoundDeadline=null
@@ -127,7 +130,7 @@ const publicView=(room,pid)=>{
  const manualExclusions=(room.manualExclusions||[]).map(area=>({coordinates:area.coordinates||[],stationIds:area.stationIds,by:area.by,byId:area.byId,legacy:!!area.legacy}))
  const isTerminal=['complete','void'].includes(room.phase)
  const scoreRows=(room.roster||room.players.map(p=>p.id)).map(playerId=>{const player=room.players.find(p=>p.id===playerId);const scores=room.scores?.[playerId]||[];return {playerId,name:player?.name||'Former player',rounds:scores.length,total:scores.reduce((sum,value)=>sum+value,0),average:scores.length?scores.reduce((sum,value)=>sum+value,0)/scores.length:null}})
-  const safeEvents=(room.events||[]).map(e=>({seq:e.seq,type:e.type,at:e.at,by:e.by,...(typeof e.snapshotVersion==='string'?{snapshotVersion:e.snapshotVersion}:{}),...(Array.isArray(e.snapshotRemaining)?{snapshotRemaining:e.snapshotRemaining}:{}),...(Array.isArray(e.snapshotExcluded)?{snapshotExcluded:e.snapshotExcluded}:{}),...(typeof e.answer==='string'?{answer:e.answer}:{}),...(typeof e.family==='string'?{family:e.family}:{}),...(typeof e.candidateCount==='number'?{candidateCount:e.candidateCount}:{}),...(typeof e.yes==='boolean'?{yes:e.yes}:{}),...(typeof e.radiusMeters==='number'?{radiusMeters:e.radiusMeters}:{}),...(typeof e.km==='number'?{km:e.km}:{}),...(typeof e.owner==='string'?{owner:e.owner}:{}),...(typeof e.stations==='string'||Array.isArray(e.stations)?{stations:e.stations}:{}),...(Array.isArray(e.coordinates)?{coordinates:e.coordinates}:{}),...(typeof e.route==='string'?{route:e.route}:{}),...(typeof e.direction==='string'?{direction:e.direction}:{}),...(typeof e.deadline==='number'?{deadline:e.deadline}:{}),...(typeof e.expiresAt==='number'?{expiresAt:e.expiresAt}:{})}))
+  const safeEvents=(room.events||[]).map(e=>({seq:e.seq,type:e.type,at:e.at,by:e.by,...(typeof e.snapshotVersion==='string'?{snapshotVersion:e.snapshotVersion}:{}),...(Array.isArray(e.snapshotRemaining)?{snapshotRemaining:e.snapshotRemaining}:{}),...(Array.isArray(e.snapshotExcluded)?{snapshotExcluded:e.snapshotExcluded}:{}),...(typeof e.answer==='string'?{answer:e.answer}:{}),...(typeof e.family==='string'?{family:e.family}:{}),...(typeof e.candidateCount==='number'?{candidateCount:e.candidateCount}:{}),...(typeof e.yes==='boolean'?{yes:e.yes}:{}),...(typeof e.referenceStation==='string'?{referenceStation:e.referenceStation}:{}),...(typeof e.radiusMeters==='number'?{radiusMeters:e.radiusMeters}:{}),...(typeof e.km==='number'?{km:e.km}:{}),...(typeof e.owner==='string'?{owner:e.owner}:{}),...(typeof e.stations==='string'||Array.isArray(e.stations)?{stations:e.stations}:{}),...(Array.isArray(e.coordinates)?{coordinates:e.coordinates}:{}),...(typeof e.route==='string'?{route:e.route}:{}),...(typeof e.direction==='string'?{direction:e.direction}:{}),...(typeof e.deadline==='number'?{deadline:e.deadline}:{}),...(typeof e.expiresAt==='number'?{expiresAt:e.expiresAt}:{})}))
   const schedule=scheduleForRoom(room,legacySchedule)
   const scheduleCheck=validateSessionSchedule(schedule,(room.roster||room.players).length)
  const bilt=room.bilt
@@ -142,8 +145,16 @@ const publicView=(room,pid)=>{
   checkout:me.role==='seeker'?bilt.attempt?.status:undefined,
   meetup:me.role==='hider'||room.phase==='endgame'?BILT_MEETUPS[room.target]:undefined,
  }:undefined
+ const city=room.city?{
+  bonusSeconds:room.city.bonusSeconds,
+  startedAt:room.seekingStartedAt,
+  endedAt:room.city.endedAt,
+  challenge:room.city.challenge,
+  wrongGuessBonusSeconds:room.city.wrongGuessBonusSeconds??0,
+  explore:me.role==='hider'&&room.phase==='seeking',
+ }:undefined
  const viewStations=bilt?publicStations.filter(station=>BILT_BOARD.includes(station.id)):publicStations
-   return {code:room.code,bilt:routeView,practice:!!room.practice,phase:room.phase,paused:!!room.pausedAt,pausedPhase:room.pausedPhase||null,pauseReason:room.pauseReason||null,pauseExpiresAt:room.pauseExpiresAt||null,pauseBudgetRemaining:Math.max(0,PAUSE_BUDGET_MS-(room.pauseUsedMs||0)),sessionEnded:!!room.sessionEnded,mode:bilt?'Bilt subway hunt':room.mode==='route'?'route rehearsal · physical locations not vetted':'virtual demo · official station complexes',route:room.mode==='route'?{startStation:ROUTE_START_ID,candidateIds:[...ROUTE_CANDIDATE_IDS],meetupNotice:room.phase==='endgame'||isTerminal?ROUTE_MEETUP_NOTICE:undefined}:undefined,dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:!p.departedAt&&clock()-(p.lastSeenAt||0)<10000,departed:!!p.departedAt})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:viewStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),clueOptions:me.role==='hider'&&room.mode==='route'&&room.phase==='clue_choice'?room.routeClueOptions:undefined,questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:bilt?{[pid]:room.checkins[pid]}:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.plannedTurns||room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:room.practice?[]:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId,schedule,maximumDurationMs:scheduleCheck.maximumDurationMs,transitionReadyAt:isTerminal&&room.lastResult?Date.parse(room.lastResult.completedAt)+schedule.transitionBufferMs:null}
+   return {code:room.code,city,bilt:routeView,practice:!!room.practice,phase:room.phase,paused:!!room.pausedAt,pausedPhase:room.pausedPhase||null,pauseReason:room.pauseReason||null,pauseExpiresAt:room.pauseExpiresAt||null,pauseBudgetRemaining:Math.max(0,PAUSE_BUDGET_MS-(room.pauseUsedMs||0)),sessionEnded:!!room.sessionEnded,mode:city?'Citywide subway hunt':bilt?'Bilt subway hunt':room.mode==='route'?'route rehearsal · physical locations not vetted':'virtual demo · official station complexes',route:room.mode==='route'?{startStation:ROUTE_START_ID,candidateIds:[...ROUTE_CANDIDATE_IDS],meetupNotice:room.phase==='endgame'||isTerminal?ROUTE_MEETUP_NOTICE:undefined}:undefined,dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:!p.departedAt&&clock()-(p.lastSeenAt||0)<10000,departed:!!p.departedAt})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:viewStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),clueOptions:me.role==='hider'&&room.mode==='route'&&room.phase==='clue_choice'?room.routeClueOptions:undefined,questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:bilt?{[pid]:room.checkins[pid]}:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.plannedTurns||room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:room.practice?[]:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId,schedule,maximumDurationMs:scheduleCheck.maximumDurationMs,transitionReadyAt:isTerminal&&room.lastResult?Date.parse(room.lastResult.completedAt)+schedule.transitionBufferMs:null}
 }
 // Spectators are deliberately not passed through publicView: that view contains
 // player-only fields whose privacy depends on role. Keep this projection allowlisted.
@@ -175,15 +186,15 @@ function recoverHost(room,now=clock()){
    const emit=(type,extra={})=>{room.seq++;room.events.push({seq:room.seq,type,at:new Date(now).toISOString(),by:'System',...extra})}
  if(room.pausedAt&&room.pauseExpiresAt<=now){room.pausedAt=null;room.pausedPhase=null;room.deadline=null;room.pauseExpiresAt=null;room.phase='void';room.result='void';room.score=null;room.sessionEnded=true;room.voidReason='Session abandoned while paused; round is unranked';emit('SESSION_ABANDONED',{reason:room.voidReason});return true}
    if(room.mode==='route'&&room.phase==='clue_choice'&&room.deadline<=now&&room.routeClueOptions?.length){publishRouteClue(room,room.routeClueOptions[0],'System',now);return true}
-  if(room.phase==='hiding'&&room.mode!=='route'&&room.deadline<=now){finalizeRound(room,'forfeit',0,now,'Hider failed to lock a station before the deadline');emit('HIDER_FORFEIT',{score:0});return true}
+  if(room.phase==='hiding'&&room.mode!=='route'&&room.deadline!==null&&room.deadline<=now){finalizeRound(room,'forfeit',0,now,'Hider failed to lock a station before the deadline');emit('HIDER_FORFEIT',{score:0});return true}
  if(room.bilt&&room.phase==='clue_choice'&&room.bilt.choiceDeadline<=now&&room.deadline>now){
   const [choice]=room.bilt.options
   room.bilt.second=choice.second;room.phase='seeking'
   publishBiltClue(room,choice,'System',now,dataset.version)
   return true
  }
-  if((room.phase==='seeking'||(room.bilt&&room.phase==='clue_choice'))&&room.deadline<=now){finalizeRound(room,'survived',(room.bilt?BILT_ROUND_MS:room.mode==='route'?ROUTE_SEEKING_MS:scheduleForRoom(room,legacySchedule).seekingCapMs)/1000,now);emit('ROUND_CAP_REACHED',{score:room.score});return true}
- if(room.phase==='endgame'&&room.deadline<=now){finalizeRound(room,'void',null,now,'Endgame unresolved at round deadline');emit('ROUND_VOID',{reason:room.voidReason});return true}
+  if((room.phase==='seeking'||(room.bilt&&room.phase==='clue_choice'))&&room.deadline!==null&&room.deadline<=now){finalizeRound(room,'survived',(room.bilt?BILT_ROUND_MS:room.mode==='route'?ROUTE_SEEKING_MS:scheduleForRoom(room,legacySchedule).seekingCapMs)/1000,now);emit('ROUND_CAP_REACHED',{score:room.score});return true}
+ if(room.phase==='endgame'&&room.deadline!==null&&room.deadline<=now){finalizeRound(room,'void',null,now,'Endgame unresolved at round deadline');emit('ROUND_VOID',{reason:room.voidReason});return true}
  if(room.phase==='endgame'&&room.captureRequest&&room.captureRequest.expiresAt<=now){room.captureRequest=null;room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureAttempts=0;emit('CAPTURE_REQUEST_EXPIRED',{captureCodeExpiresAt:room.captureCodeExpiresAt});return true}
  if(room.phase==='endgame'&&!room.captureRequest&&room.captureCodeExpiresAt&&room.captureCodeExpiresAt<=now){room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureAttempts=0;emit('CAPTURE_CODE_ROTATED',{captureCodeExpiresAt:room.captureCodeExpiresAt});return true}
  return false
@@ -259,6 +270,7 @@ const handleNode = async (req,res)=>{
   const session=sessionFor(req,body.name),playerId=session.id,code=randomBytes(4).toString('hex').slice(0,6).toUpperCase()
   rooms[code]={code,phase:'lobby',players:[{id:playerId,name:session.name,role:'seeker',lastSeenAt:clock()}],target:null,remaining:stations.map(s=>s.id),manualExclusions:[],events:[],clues:[],questionCount:0,seq:0,commands:{},guesses:3,lockUntil:0,radarBlockedUntil:0,checkins:{},deadline:null,answer:null,hand:[],score:null,captureCode:null,captureCodeExpiresAt:null,captureRequest:null,voidReason:null,lastQuestionAt:0,createdAt:new Date(clock()).toISOString(),updatedAt:new Date(clock()).toISOString(),roundsCompleted:0,roundHistory:[],scores:{},sessionComplete:false}
   rooms[code].host=playerId;rooms[code].roster=[playerId];rooms[code].hiderOrder=[playerId];rooms[code].activeHiderId=playerId
+  if(body.route==='city'){rooms[code].city={bonusSeconds:0};rooms[code].plannedTurns=1}
   if(body.route==='bilt'){
    rooms[code].bilt={}
    rooms[code].remaining=[...BILT_BOARD]
@@ -267,7 +279,7 @@ const handleNode = async (req,res)=>{
   }
   await persist();return json(res,201,{code,playerId,state:publicView(rooms[code],playerId),session:{id:session.id,name:session.name,token:session.token}})
  }
- const match=url.pathname.match(/^\/api\/rooms\/([A-Z0-9]+)(?:\/(join|command))?$/)
+ const match=url.pathname.match(/^\/api\/rooms\/([A-Z0-9]+)(?:\/(join|command|city-explore))?$/)
  if(!match)return json(res,404,{error:'Not found'})
  const [,code,action]=match,room=rooms[code]
  if(!room)return json(res,404,{error:'Room not found'})
@@ -277,7 +289,7 @@ const handleNode = async (req,res)=>{
    const clientIp=req.socket.remoteAddress||'unknown',retryRoom=allowJoinByRoom(`${clientIp}:${code}`),retryIp=allowJoinByIp(clientIp)
    if(retryRoom||retryIp){const retry=Math.max(retryRoom,retryIp);res.setHeader('retry-after',String(retry));return json(res,429,{error:`Too many join attempts. Try again in ${retry} seconds.`})}
    if(room.phase!=='lobby')return json(res,409,{error:'Round already started'})
-   if(room.players.filter(player=>!player.departedAt).length>=(room.bilt?2:4))return json(res,409,{error:room.bilt?'Room full (2 player maximum)':'Room full (4 player maximum)'})
+   if(room.players.filter(player=>!player.departedAt).length>=(room.bilt||room.city?2:4))return json(res,409,{error:room.bilt||room.city?'Room full (2 player maximum)':'Room full (4 player maximum)'})
   const session=sessionFor(req,body.name),playerId=session.id
   if(room.players.some(player=>player.id===playerId&&!player.departedAt))return json(res,200,{code,playerId,state:publicView(room,playerId),session:{id:session.id,name:session.name,token:session.token}})
   if(room.players.some(player=>player.id===playerId&&player.departedAt))return json(res,410,{error:'You have left this room'})
@@ -287,10 +299,19 @@ const handleNode = async (req,res)=>{
   await persist();return json(res,201,{code,playerId,state:publicView(room,playerId),session:{id:session.id,name:session.name,token:session.token}})
  }
  const pid=req.headers['x-player-id']
+ if(room.city&&!verifiedUser){
+  const token=req.headers['x-session-token']
+  if(typeof token!=='string'||!sessions[createHash('sha256').update(token).digest('hex')])return json(res,403,{error:'Guest session required'})
+ }
  const auth=sessionFromRequest(req)
  const memberId=auth?.id||pid
  if(!memberId||!room.players.some(p=>p.id===memberId))return json(res,403,{error:'Room membership required'})
   const member=room.players.find(p=>p.id===memberId);if(member.departedAt)return json(res,410,{error:'You have left this room'})
+  if(action==='city-explore'){
+   if(req.method!=='GET'||!room.city||member.role!=='hider'||room.phase!=='seeking'||!room.target)return json(res,403,{error:'Explore nearby is available to the hider during the hunt'})
+   try{return json(res,200,{places:await exploreCityStation(stationFor(room.target),config.STRING_API_KEY)})}
+   catch{return json(res,503,{error:'String discovery is unavailable right now'})}
+  }
   member.lastSeenAt=clock();room.updatedAt=new Date(clock()).toISOString()
   const hostChanged=recoverHost(room)
   const changed=advanceDeadlines(room)
@@ -308,9 +329,41 @@ const handleNode = async (req,res)=>{
   const fail=(message)=>json(res,409,{error:message,seq:room.seq})
    const event=(eventType,extra={})=>{room.seq++;const e={seq:room.seq,type:eventType,at:new Date(clock()).toISOString(),by:player.name,...extra,snapshotVersion:dataset.version,snapshotRemaining:[...(room.remaining||[])],snapshotExcluded:[...new Set([...(room.legacyExcluded||[]),...(room.manualExclusions||[]).flatMap(area=>area.stationIds)])]};room.events.push(e);if(room.events.length>200)room.events.shift();return e}
    const bilt=room.bilt
+   const city=room.city
+   if(city&&['pause','resume','configure-schedule','configure-route','next-round','rematch'].includes(type))return fail('This action is unavailable in a citywide hunt')
+   if(city?.challenge&&['radar','direction','transit','guess'].includes(type))return fail('Complete the active curse before asking or guessing')
    const activeSeeker=bilt&&player.role==='seeker'&&room.phase==='seeking'&&now<room.deadline
    if(bilt&&['pause','resume','configure-schedule','configure-route','radar','direction','transit','lasso','undo','play-card','next-round','rematch'].includes(type))return fail('This action is unavailable on the Bilt route')
-   if(type==='bilt-prepare'){
+   if(type==='city-pair'){
+    if(!city||player.role!=='seeker'||room.phase!=='seeking'||city.challenge?.kind!=='photo'||!/^[a-f0-9]{64}$/.test(payload.hash||''))return fail('An active photo challenge is required')
+    city.pair={hash:payload.hash,seeker:pid,challengeId:city.challenge.id,expiresAt:now+5*60_000}
+    event('MISSION_PAIRING')
+   }else if(type==='city-venue'){
+    const pair=city?.pair
+    if(!trustedBilt||player.role!=='seeker'||room.phase!=='seeking'||!pair||pair.seeker!==pid||pair.expiresAt<=now||pair.challengeId!==city.challenge?.id||pair.hash!==pairHash(payload.pair||'')||!payload.venue?.trim())return fail('Invalid or expired pairing code')
+    city.challenge.venue=payload.venue.trim()
+    delete city.pair
+    event('MISSION_VENUE_READY')
+   }else if(type==='city-backtrack'){
+    if(!city||room.phase!=='seeking'||player.role!=='seeker'||city.challenge?.kind!=='backtrack'||city.challenge.id!==payload.challengeId)return fail('No matching backtrack curse is active')
+    delete city.challenge
+    event('CHALLENGE_COMPLETED')
+   }else if(type==='city-photo'||type==='city-skip-photo'){
+    if(!city||room.phase!=='seeking'||player.role!=='seeker'||city.challenge?.kind!=='photo'||city.challenge.id!==payload.challengeId)return fail('No matching photo challenge is active')
+    if(type==='city-photo'&&!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(payload.photo||''))return fail('Choose a valid photo')
+    delete city.pair
+    delete city.challenge
+    event(type==='city-photo'?'CHALLENGE_COMPLETED':'CHALLENGE_SKIPPED')
+   }else if(type==='play-card'&&city){
+    const card=CITY_CARDS.find(item=>item.id===payload.card)
+    if(!card||player.role!=='hider'||room.phase!=='seeking'||!room.hand.includes(card.id))return fail('Card not in your hand')
+    if(card.id!=='bonus'&&city.challenge)return fail('A curse is already active')
+    room.hand.splice(room.hand.indexOf(card.id),1)
+    if(card.id==='bonus')city.bonusSeconds+=60
+    else if(card.id==='backtrack')city.challenge={id,kind:'backtrack',card:card.id}
+    else city.challenge={id,kind:'photo',card:card.id}
+    event('CURSE_PLAYED')
+   }else if(type==='bilt-prepare'){
     if(!bilt||room.phase!=='lobby')return fail('The route has already started')
     if(player.role==='hider'){
      if(room.target&&room.target!==payload.station)return fail('Your hiding station is already locked')
@@ -403,19 +456,19 @@ const handleNode = async (req,res)=>{
      room.routeMeetupType='virtual-rehearsal'
    } else if(type==='start'){
       if(pid!==room.host||room.phase!=='lobby'||room.players.filter(p=>!p.departedAt).length<2||room.players.some(p=>!p.departedAt&&clock()-(p.lastSeenAt||0)>15000))return fail('Host can start only when all lobby players are present and at least two have joined')
-      if(room.mode==='route'&&room.players.filter(p=>!p.departedAt).length!==2)return fail('The route rehearsal requires exactly two players')
+      if((city||room.mode==='route')&&room.players.filter(p=>!p.departedAt).length!==2)return fail('This hunt requires exactly two players')
      room.roster=room.players.filter(p=>!p.departedAt).map(p=>p.id)
      const scheduleCheck=validateSessionSchedule(scheduleForRoom(room,legacySchedule),room.roster.length)
      if(!scheduleCheck.valid)return fail(scheduleCheck.error)
      room.schedule={...scheduleForRoom(room,legacySchedule)}
-    const current=room.players.find(p=>p.role==='hider')?.id||room.roster[0]
+    const current=room.players.find(p=>p.role==='hider'&&!p.departedAt)?.id||room.roster[0]
     const index=room.roster.indexOf(current)
     const rotation=[...room.roster.slice(index),...room.roster.slice(0,index)]
-     room.plannedTurns=room.mode==='route'?1:scheduleCheck.plannedTurns
+     room.plannedTurns=city||room.mode==='route'?1:scheduleCheck.plannedTurns
      room.hiderOrder=Array.from({length:room.plannedTurns},(_,turn)=>rotation[turn%rotation.length])
    room.roundIndex=0;room.roundsCompleted=0;room.roundHistory=[];room.scores={};room.sessionComplete=false;room.activeHiderId=current
    for(const p of room.players)p.role=p.id===current?'hider':'seeker'
-     room.target=null;room.phase='hiding';room.deadline=room.mode==='route'?null:now+scheduleForRoom(room,legacySchedule).headStartMs;event('ROUND_STARTED',{deadline:room.deadline})
+     room.target=null;room.phase='hiding';room.deadline=room.city||room.mode==='route'?null:now+scheduleForRoom(room,legacySchedule).headStartMs;event('ROUND_STARTED',{deadline:room.deadline})
     } else if(type==='lock'){
      if(player.role!=='hider'||room.phase!=='hiding'||(room.deadline&&now>room.deadline)||!(room.mode==='route'?ROUTE_CANDIDATE_IDS.includes(String(payload.station)):stations.some(s=>s.id===payload.station)))return fail('Invalid or late hide selection')
       if(room.mode==='route'){
@@ -425,7 +478,7 @@ const handleNode = async (req,res)=>{
        room.target=String(payload.station)
       room.remaining=[...ROUTE_CANDIDATE_IDS];room.routeClueOptions=options;room.phase='clue_choice';room.seekingStartedAt=now;room.routeRoundDeadline=now+ROUTE_SEEKING_MS;room.deadline=Math.min(now+ROUTE_CHOICE_MS,room.routeRoundDeadline)
       event('HIDER_LOCKED');event('CLUE_CHOICE_STARTED',{deadline:room.deadline})
-      }else{room.target=String(payload.station);room.phase='seeking';room.seekingStartedAt=now;room.deadline=now+scheduleForRoom(room,legacySchedule).seekingCapMs;room.remaining=stations.map(s=>s.id);event('HIDER_LOCKED');event('SEEKING_STARTED',{deadline:room.deadline})}
+      }else{room.target=String(payload.station);room.phase='seeking';room.seekingStartedAt=now;room.deadline=city?null:now+scheduleForRoom(room,legacySchedule).seekingCapMs;room.remaining=stations.map(s=>s.id);event('HIDER_LOCKED');event('SEEKING_STARTED',{deadline:room.deadline})}
     } else if(type==='choose-clue'){
      if(room.mode!=='route'||player.role!=='hider'||room.phase!=='clue_choice'||now>room.deadline)return fail('Clue choice is not available')
      const option=room.routeClueOptions?.find(item=>item.id===payload.optionId)
@@ -434,9 +487,9 @@ const handleNode = async (req,res)=>{
     } else if(type==='radar'||type==='direction'||type==='transit'){
      if(room.mode==='route')return fail('The rehearsal uses only the published route clue')
     if(player.role!=='seeker'||room.phase!=='seeking')return fail('Questions are only available to seekers during seeking')
-    if((room.questionCount||0)>=8)return fail('Question limit reached')
+    if(!city&&(room.questionCount||0)>=8)return fail('Question limit reached')
     if(now<room.radarBlockedUntil)return fail('Signal Jam is blocking questions')
-    if(now-room.lastQuestionAt<QUESTION_COOLDOWN_MS)return fail(`Questions are on the shared ${QUESTION_COOLDOWN_MS/1000}-second cooldown`)
+    if(!city&&now-room.lastQuestionAt<QUESTION_COOLDOWN_MS)return fail(`Questions are on the shared ${QUESTION_COOLDOWN_MS/1000}-second cooldown`)
     const ref=stations.find(s=>s.id===String(payload.station)),target=stationFor(room.target)
     if(!ref||!target)return fail('Select a valid reference station')
     if(type!=='transit'&&room.checkins[player.id]!==ref.id)return fail('Check in at this reference station before asking Radar or Direction')
@@ -445,8 +498,8 @@ const handleNode = async (req,res)=>{
      const km=Number(payload.km)
      if(![.5,1,2,5].includes(km))return fail('Choose one of the preset radar ranges')
      const radius=km*1000,distance=distanceMeters(ref,target);yes=distance<=radius
-     room.remaining=room.remaining.filter(id=>{const s=stationFor(id),d=distanceMeters(ref,s);return yes?d<=radius+HIDE_RADIUS_M+0.05:d+HIDE_RADIUS_M>radius-0.05})
-     answer=`${yes?'Yes':'No'} — ${distance<1000?`${Math.round(distance)} m`:`${(distance/1000).toFixed(1)} km`} from ${ref.display_name||ref.stop_name}.`
+     room.remaining=room.remaining.filter(id=>{const s=stationFor(id),d=distanceMeters(ref,s);return city?(d<=radius)===yes:yes?d<=radius+HIDE_RADIUS_M+0.05:d+HIDE_RADIUS_M>radius-0.05})
+     answer=city?(yes?'Yes':'No'):`${yes?'Yes':'No'} — ${distance<1000?`${Math.round(distance)} m`:`${(distance/1000).toFixed(1)} km`} from ${ref.displayName||ref.name||ref.display_name||ref.stop_name}.`
      eventType='RADAR';details={radiusMeters:radius,km}
     }else if(type==='direction'){
      const direction=String(payload.direction||'')
@@ -455,19 +508,23 @@ const handleNode = async (req,res)=>{
      yes=delta>0
      const latRadius=(HIDE_RADIUS_M+2)/111320
      room.remaining=room.remaining.filter(id=>{const s=stationFor(id),lonRadius=(HIDE_RADIUS_M+2)/(111320*Math.cos((s.lat+latRadius)*Math.PI/180));if(direction==='north')return yes?s.lat+latRadius>=ref.lat:s.lat-latRadius<=ref.lat;if(direction==='south')return yes?s.lat-latRadius<=ref.lat:s.lat+latRadius>=ref.lat;if(direction==='east')return yes?s.lon+lonRadius>=ref.lon:s.lon-lonRadius<=ref.lon;return yes?s.lon-lonRadius<=ref.lon:s.lon+lonRadius>=ref.lon})
-     answer=`${yes?'Yes':'No'} — the hider is ${yes?'to the ':'not to the '}${direction} of ${ref.display_name||ref.stop_name}. The server treats an exact boundary as No.`
+     answer=`${yes?'Yes':'No'} — the hider is ${yes?'to the ':'not to the '}${direction} of ${ref.displayName||ref.name||ref.display_name||ref.stop_name}. The server treats an exact boundary as No.`
      eventType='DIRECTION';details={direction}
     }else{
      const route=String(payload.route||'')
      if(!/^[A-Z0-9]{1,2}$/.test(route)||!new Set(stations.flatMap(s=>s.services)).has(route))return fail('Choose a valid MTA service')
      yes=target.services.includes(route);room.remaining=room.remaining.filter(id=>stationFor(id).services.includes(route)===yes)
-     answer=`${yes?'Yes':'No'} — ${target.display_name||target.stop_name} ${yes?'serves':'does not serve'} ${route}.`
+     answer=city?`${yes?'Yes':'No'} — the hiding station ${yes?'serves':'does not serve'} ${route}.`:`${yes?'Yes':'No'} — ${target.display_name||target.stop_name} ${yes?'serves':'does not serve'} ${route}.`
      eventType='TRANSIT';details={route}
     }
     room.answer=answer;room.lastQuestionAt=now
-    if(room.hand.length<3)room.hand.push('Signal Jam')
+    if(!city&&room.hand.length<3)room.hand.push('Signal Jam')
     const clue=event(eventType,{family:type,referenceStation:ref.id,answer,yes,candidateCount:room.remaining.length,...details})
     room.clues=room.clues||[];room.clues.push(clue);room.questionCount=(room.questionCount||0)+1
+    if(city&&room.questionCount%3===0&&room.hand.length<3){
+     room.hand.push(CITY_CARDS[(room.questionCount/3-1)%CITY_CARDS.length].id)
+     event('CURSE_EARNED')
+    }
    } else if(type==='lasso'){
     if(player.role!=='seeker'||room.phase!=='seeking')return fail('Area deductions are only available to seekers during seeking')
     const coordinates=validateLasso(payload.coordinates)
@@ -485,15 +542,24 @@ const handleNode = async (req,res)=>{
     const [undone]=room.manualExclusions.splice(ownIndex,1);event('UNDO',{stations:undone.stationIds,owner:player.name})
    } else if(type==='checkin'){
     if(room.mode==='route'&&player.role==='seeker'&&room.phase==='hiding'&&String(payload.station)===ROUTE_START_ID){room.checkins[pid]=ROUTE_START_ID;room.routeSeekerCheckedIn=true;event('CHECK_IN',{station:ROUTE_START_ID});}
-     else if(player.role==='seeker'&&room.phase==='seeking'&&(bilt?room.remaining.includes(payload.station):room.mode==='route'?ROUTE_CANDIDATE_IDS.includes(payload.station):stations.some(s=>s.id===payload.station))){room.checkins[pid]=String(payload.station);event('CHECK_IN',{station:payload.station})}
+     else if(player.role==='seeker'&&room.phase==='seeking'&&(bilt?room.remaining.includes(payload.station):room.mode==='route'?ROUTE_CANDIDATE_IDS.includes(payload.station):stations.some(s=>s.id===payload.station))){
+     room.checkins[pid]=String(payload.station);event('CHECK_IN',{station:payload.station})
+    }
     else return fail('Invalid check-in')
   } else if(type==='guess'){
-   if(player.role!=='seeker'||room.phase!=='seeking'||(bilt&&!room.remaining.includes(payload.station))||!room.checkins[pid]||room.checkins[pid]!==payload.station||room.guesses<=0||now<room.lockUntil)return fail('Check in at that station first; guess may be locked')
-    room.guesses--;room.guessesByPlayer??={};room.guessesByPlayer[pid]=(room.guessesByPlayer[pid]||0)+1
-     if(payload.station===room.target){if(bilt)room.deadline=Math.min(room.deadline,now+300_000);room.phase='endgame';room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureRequest=null;room.captureAttempts=0;event('ENDGAME_STARTED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}else{
-      room.lockUntil=now+GUESS_LOCK_MS;event('WRONG_GUESS',{guesses:room.guesses,lockUntil:room.lockUntil})
-      if((bilt||room.mode==='route')&&room.guesses===0){
-       const score=Math.min((bilt?BILT_ROUND_MS:ROUTE_SEEKING_MS)/1000,Math.floor((now-room.seekingStartedAt)/1000))
+   if(player.role!=='seeker'||room.phase!=='seeking'||(bilt&&!room.remaining.includes(payload.station))||!room.checkins[pid]||room.checkins[pid]!==payload.station||(!city&&(room.guesses<=0||now<room.lockUntil)))return fail('Check in at that station first; guess may be locked')
+    if(!city)room.guesses--
+    room.guessesByPlayer??={};room.guessesByPlayer[pid]=(room.guessesByPlayer[pid]||0)+1
+     if(payload.station===room.target){if(city)city.endedAt=now;if(bilt)room.deadline=Math.min(room.deadline,now+300_000);room.phase='endgame';room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureRequest=null;room.captureAttempts=0;event('ENDGAME_STARTED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}else{
+      if(city){
+       city.wrongGuessBonusSeconds=(city.wrongGuessBonusSeconds??0)+300
+       event('WRONG_GUESS',{score:300})
+      }else{
+       room.lockUntil=now+GUESS_LOCK_MS;event('WRONG_GUESS',{guesses:room.guesses,lockUntil:room.lockUntil})
+      }
+      if(!city&&(bilt||room.mode==='route')&&room.guesses===0){
+       const elapsed=Math.floor((now-room.seekingStartedAt)/1000)
+       const score=Math.min((bilt?BILT_ROUND_MS:ROUTE_SEEKING_MS)/1000,elapsed)
        finalizeRound(room,'survived',score,now,'The seekers used all three guesses')
        event('GUESSES_EXHAUSTED',{score})
       }
@@ -503,7 +569,7 @@ const handleNode = async (req,res)=>{
     room.hand.splice(room.hand.indexOf(payload.card),1);room.radarBlockedUntil=now+SIGNAL_JAM_MS;event('CARD_PLAYED',{card:payload.card,radarBlockedUntil:room.radarBlockedUntil})
   } else if(type==='capture'){
    if(room.phase!=='endgame')return fail('Not in endgame')
-    if(now>room.deadline){finalizeRound(room,'void',null,now,'Capture unresolved at round deadline');event('ROUND_VOID',{reason:room.voidReason})}
+    if(room.deadline!==null&&now>room.deadline){finalizeRound(room,'void',null,now,'Capture unresolved at round deadline');event('ROUND_VOID',{reason:room.voidReason})}
    else if(payload.action==='request'&&player.role==='seeker'){
     const input=String(payload.code||''),actual=String(room.captureCode||'')
     if(now>room.captureCodeExpiresAt||input.length!==actual.length||!timingSafeEqual(Buffer.from(input),Buffer.from(actual))){
@@ -511,9 +577,9 @@ const handleNode = async (req,res)=>{
      if(room.captureAttempts>=5){room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureAttempts=0;event('CAPTURE_CODE_ROTATED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}
       await persist();return fail('Capture code is incorrect or expired')
     }
-     room.captureRequest={by:pid,requestedAt:now,expiresAt:Math.min(now+(room.mode==='route'?ROUTE_MEETUP_MS:CAPTURE_REQUEST_MS),room.deadline)};event('CAPTURE_REQUESTED',{expiresAt:room.captureRequest.expiresAt})
+     room.captureRequest={by:pid,requestedAt:now,expiresAt:Math.min(now+(room.mode==='route'?ROUTE_MEETUP_MS:CAPTURE_REQUEST_MS),room.deadline??Infinity)};event('CAPTURE_REQUESTED',{expiresAt:room.captureRequest.expiresAt})
    } else if(payload.action==='confirm'&&player.role==='hider'&&room.captureRequest&&now<=room.captureRequest.expiresAt){
-       const score=Math.min((bilt?BILT_ROUND_MS:room.mode==='route'?ROUTE_SEEKING_MS:scheduleForRoom(room,legacySchedule).seekingCapMs)/1000,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)))
+       const score=city?Math.floor((city.endedAt-room.seekingStartedAt)/1000)+city.bonusSeconds+(city.wrongGuessBonusSeconds??0):Math.min((bilt?BILT_ROUND_MS:room.mode==='route'?ROUTE_SEEKING_MS:scheduleForRoom(room,legacySchedule).seekingCapMs)/1000,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)))
      finalizeRound(room,'captured',score,now);event('CAPTURE_CONFIRMED',{score})
    } else if(payload.action==='dispute'&&player.role==='hider'&&room.captureRequest){
      finalizeRound(room,'void',null,now,'Capture disputed by hider');event('ROUND_VOID',{reason:room.voidReason})
