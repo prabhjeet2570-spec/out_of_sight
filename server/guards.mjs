@@ -5,6 +5,7 @@ const commandFields = {
   'city-pair': ['hash'],
   'city-venue': ['venue', 'pair'],
   'city-backtrack': ['challengeId'],
+  'city-skip-photo': ['challengeId'],
   'city-photo': ['challengeId', 'photo'],
   'bilt-prepare': ['station'],
   'bilt-clue': ['choice'],

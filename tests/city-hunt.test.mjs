@@ -54,7 +54,7 @@ test('citywide questions count across families and support all three curse types
   const photo = 'data:image/jpeg;base64,/9j/4AAQ'
   assert.equal((await command('seeker', 'city-photo', { challengeId: 'old-card', photo })).status, 409)
   assert.equal((await command('seeker', 'city-photo', { challengeId, photo })).state.city.challenge, undefined)
-  assert.equal(room.city.lastPhoto, photo)
+  assert.doesNotMatch(JSON.stringify(room), /data:image|lastPhoto/)
   for (let i = 0; i < 6; i++) assert.equal((await transit()).status, 200)
   assert.equal((await view('seeker')).state.questionCount, 9)
   assert.deepEqual((await view('hider')).state.hand, ['bonus', 'backtrack'])
@@ -116,4 +116,19 @@ test('String browser discovery parses rendered data and filters places outside 5
     return Response.json({ data: '~~~json\n' + JSON.stringify({ query: { geosearch: elements } }) + '\n~~~', statusCode: 200 })
   })
   assert.deepEqual(await exploreCityStation(station, 'test-key'), nearbyPlaces(station, elements))
+})
+
+test('a seeker can skip an active photo curse and keep playing', async () => {
+  const { command, room, view } = await cityRound()
+  for (let i = 0; i < 3; i++) await command('seeker', 'transit', { station: '602', route: '2' })
+  const { state } = await command('hider', 'play-card', { card: 'restaurant' })
+  const challengeId = state.city.challenge.id
+  assert.equal((await command('hider', 'city-skip-photo', { challengeId })).status, 409)
+  assert.equal((await command('seeker', 'city-skip-photo', { challengeId: 'stale' })).status, 409)
+  assert.equal((await command('seeker', 'city-skip-photo', { challengeId })).status, 200)
+  assert.equal((await view('seeker')).state.city.challenge, undefined)
+  assert.equal(room.events.at(-1).type, 'CHALLENGE_SKIPPED')
+  assert.equal((await command('seeker', 'transit', { station: '602', route: '2' })).status, 200)
+  await command('seeker', 'checkin', { station: '333' })
+  assert.equal((await command('seeker', 'guess', { station: '333' })).state.phase, 'endgame')
 })

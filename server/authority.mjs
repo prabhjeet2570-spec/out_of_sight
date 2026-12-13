@@ -68,6 +68,7 @@ for(const [roomCode,room] of Object.entries(rooms)){
   room.activeHiderId=room.activeHiderId||room.players.find(player=>player.role==='hider')?.id
   room.schedule=room.schedule||null
   room.mode=room.mode||'virtual'
+  if(room.city)delete room.city.lastPhoto
 }
 rooms._meta={sessions}
 const json=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','access-control-allow-origin':'*'});res.end(JSON.stringify(obj))}
@@ -347,13 +348,12 @@ const handleNode = async (req,res)=>{
     if(!city||room.phase!=='seeking'||player.role!=='seeker'||city.challenge?.kind!=='backtrack'||city.challenge.id!==payload.challengeId)return fail('No matching backtrack curse is active')
     delete city.challenge
     event('CHALLENGE_COMPLETED')
-   }else if(type==='city-photo'){
+   }else if(type==='city-photo'||type==='city-skip-photo'){
     if(!city||room.phase!=='seeking'||player.role!=='seeker'||city.challenge?.kind!=='photo'||city.challenge.id!==payload.challengeId)return fail('No matching photo challenge is active')
-    if(!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(payload.photo||''))return fail('Choose a valid photo')
-    city.lastPhoto=payload.photo
+    if(type==='city-photo'&&!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(payload.photo||''))return fail('Choose a valid photo')
     delete city.pair
     delete city.challenge
-    event('CHALLENGE_COMPLETED')
+    event(type==='city-photo'?'CHALLENGE_COMPLETED':'CHALLENGE_SKIPPED')
    }else if(type==='play-card'&&city){
     const card=CITY_CARDS.find(item=>item.id===payload.card)
     if(!card||player.role!=='hider'||room.phase!=='seeking'||!room.hand.includes(card.id))return fail('Card not in your hand')

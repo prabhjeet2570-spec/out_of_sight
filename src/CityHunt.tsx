@@ -106,7 +106,7 @@ export default function CityHunt({ city, code, phase, hider, hand, questions, pe
         {!hider && challenge.kind === 'backtrack' && <button className="secondary-button" disabled={pending}
           onClick={() => void command('city-backtrack', { challengeId: challenge.id })}>I went back one stop</button>}
         {!hider && challenge.kind === 'photo' && <>
-          {challenge.venue && <p>Bilt Member MCP suggested <strong>{challenge.venue}</strong>.</p>}
+          {challenge.venue && <p>Venue supplied by the demo operator: <strong>{challenge.venue}</strong>.</p>}
           {hostedMode && !challenge.venue && <button className="secondary-button" disabled={busy || pending}
             onClick={() => void pairVenue(challenge.id).catch(() => setError('Could not create a Bilt pairing code'))}>Pair Bilt venue lookup</button>}
           {pair?.challengeId === challenge.id && !challenge.venue && <input readOnly aria-label="Bilt pairing code"
@@ -115,6 +115,8 @@ export default function CityHunt({ city, code, phase, hider, hand, questions, pe
             <input key={challenge.id} aria-label="Upload photo" type="file" accept="image/*" disabled={busy || pending}
               onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void upload(file) }}/>
           </label>
+          <button className="secondary-button" disabled={busy || pending}
+            onClick={() => void command('city-skip-photo', { challengeId: challenge.id })}>Skip photo challenge</button>
         </>}
       </div>}
       {hider && <>

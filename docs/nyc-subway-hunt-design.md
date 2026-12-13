@@ -41,7 +41,7 @@ The deck has three curse types.
 | **Hider time bonus** | Adds time to the hider’s recorded hiding score. | Add one minute to a 15-minute search for a score of 16 minutes. |
 | **Go back one stop** | The seeker returns one stop and confirms it in the app. Completion is trust-based. | |
 
-A played time bonus adds its stated value to the hider’s score. A photo upload or backtrack confirmation clears the active curse. Hider time-bonus cards apply immediately. The citywide hunt awards one card every three answered questions when there is room in the hand.
+A played time bonus adds its stated value to the hider’s score. A photo upload, explicit photo skip, or backtrack confirmation clears the active curse. Hider time-bonus cards apply immediately. The citywide hunt awards one card every three answered questions when there is room in the hand.
 
 ## Seeker challenge cards
 
@@ -51,7 +51,7 @@ Each Seeker Challenge curse requires exactly one of these three challenges.
 2. Find a convenience store with a cat and take a photo with the cat.
 3. Go to a halal cart and take a photo of its menu.
 
-Each photo challenge shows an **Upload photo** button on the seeker’s screen. A successful upload completes the challenge.
+Each photo challenge shows an **Upload photo** button on the seeker’s screen. A successful upload completes the challenge. The server records completion and discards the image. **Skip photo challenge** clears the curse and records it as skipped.
 
 All three photo challenges connect the hunt to Bilt. Use Member MCP to find venue suggestions near the seeker for the active challenge category. The preview assumes the restaurant, convenience store, and halal cart can participate. A search result alone does not establish whether a particular venue is eligible. Checkout is outside the current flow and could be added later for harder challenges involving a purchase.
 
